@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Live Answer">
+<title>Live Answer</title>
+<style>
+:root{--bg:#000;--card:rgba(18,20,24,.92);--ink:#f4f5f7;--dim:#9aa0aa;--accent:#3ddc97;--warn:#ffb020}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:16px/1.45 -apple-system,system-ui,sans-serif;overflow:hidden}
+video{position:fixed;inset:0;width:100%;height:100%;object-fit:cover}
+#top{position:fixed;top:0;left:0;right:0;padding:calc(env(safe-area-inset-top) + 10px) 14px 14px;display:flex;align-items:center;background:linear-gradient(#000a,#0000)}
+#bottom{position:fixed;left:0;right:0;bottom:0;display:flex;flex-direction:column;max-height:66vh;background:var(--card);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-radius:20px 20px 0 0}
+#bar{display:flex;gap:10px;padding:10px 14px calc(env(safe-area-inset-bottom) + 10px);border-top:1px solid #ffffff1a}
+#bar button{min-height:52px;font-size:17px}
+#gear{flex:none;width:56px;padding:0;font-size:22px}
+#now,#go{flex:1}
+#status{flex:1;font-size:14px;color:var(--dim);display:flex;align-items:center;gap:8px}
+#dot{width:10px;height:10px;border-radius:50%;background:#555;flex:none}
+#dot.on{background:var(--accent)}#dot.busy{background:var(--warn)}
+button,select,input{font:inherit;font-size:16px;color:var(--ink);background:#2a2d33;border:0;border-radius:12px;padding:10px 14px;min-height:44px}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--accent)}
+#go{background:var(--accent);color:#04140d;font-weight:600}
+#go.stop{background:#ff4d4d;color:#fff}
+#now{display:none}#now.show{display:block}
+#sheet{flex:1;overflow-y:auto;padding:16px}
+.q{font-size:13px;color:var(--dim);margin:0 0 4px}
+.a{font-size:20px;line-height:1.4;margin:0;white-space:pre-wrap}
+.item{padding:12px 0;border-top:1px solid #ffffff1a}.item:first-child{border-top:0;padding-top:0}
+.item.old .a{font-size:15px;color:#c9ccd2}
+.item.live .a{color:var(--warn)}
+.recheck{margin-top:10px;font-size:14px;min-height:36px;padding:6px 12px}
+#empty{color:var(--dim);margin:0}
+#settings{position:fixed;inset:0;background:#000d;display:none;align-items:center;justify-content:center;padding:20px}
+#settings.open{display:flex}
+#settings form{background:#16181c;border-radius:18px;padding:20px;width:100%;max-width:420px;display:grid;gap:12px}
+#settings h2{margin:0 0 4px;font-size:20px}
+label{display:grid;gap:6px;font-size:14px;color:var(--dim)}
+.row{display:flex;gap:8px;justify-content:flex-end}
+small{color:var(--dim);font-size:13px}
+</style>
+</head>
+<body>
+<video id="v" playsinline muted autoplay></video>
+<div id="top">
+  <div id="status"><span id="dot"></span><span id="stxt">Stopped</span></div>
+</div>
+<div id="bottom">
+  <div id="sheet"><div id="list"><p id="empty">Tap Start and point the camera at a question. Answers show up here on their own.</p></div></div>
+  <div id="bar">
+    <button id="gear" aria-label="Settings">⚙︎</button>
+    <button id="now">Answer now</button>
+    <button id="go">Start</button>
+  </div>
+</div>
+
+<div id="settings"><form id="sf">
+  <h2>Settings</h2>
+  <label>Anthropic API key
+    <input id="key" type="password" autocomplete="off" placeholder="sk-ant-...">
+  </label>
+  <small>Saved only in this browser on this phone.</small>
+  <label>Model
+    <select id="model">
+      <option value="claude-sonnet-5-5">Sonnet 5.5 (recommended: accurate and quick)</option>
+      <option value="claude-haiku-5-5">Haiku 5.5 (fastest, makes more mistakes)</option>
+      <option value="claude-opus-5-5">Opus 5.5 (most accurate, slower)</option>
+    </select>
+  </label>
+  <label>Answer style
+    <select id="style">
+      <option value="short">Short: just the answer</option>
+      <option value="explain">Answer and brief explanation</option>
+    </select>
+  </label>
+  <div class="row"><button type="button" id="cancel">Close</button><button type="submit" style="background:var(--accent);color:#04140d;font-weight:600">Save</button></div>
+</form></div>
+
+<canvas id="c" hidden></canvas><canvas id="t" width="32" height="24" hidden></canvas>
+<script>
+{
+const $=id=>document.getElementById(id);
+const v=$('v'),c=$('c'),t=$('t'),tctx=t.getContext('2d',{willReadFrequently:true});
+const store={get(k,d){try{return localStorage.getItem(k)??d}catch(e){return d}},set(k,x){try{localStorage.setItem(k,x)}catch(e){}}};
+let cfg={key:store.get('la_key',''),model:store.get('la_model2','claude-sonnet-5-5'),style:store.get('la_style','short')};
+let running=false,busy=false,timer=null,stream=null,wake=null,force=false;
+let prevThumb=null,sentThumb=null,stable=0,lastQ='',history=[],live=null,lastFrame=null;
+
+const TICK=300,STABLE_DIFF=7,CHANGE_DIFF=9,STABLE_TICKS=2;
+
+function status(txt,state){$('stxt').textContent=txt;$('dot').className=state||''}
+
+function openSettings(){$('key').value=cfg.key;$('model').value=cfg.model;$('style').value=cfg.style;$('settings').classList.add('open')}
+$('gear').onclick=openSettings;
+$('cancel').onclick=()=>$('settings').classList.remove('open');
+$('sf').onsubmit=e=>{e.preventDefault();cfg.key=$('key').value.trim();cfg.model=$('model').value;cfg.style=$('style').value;
+  store.set('la_key',cfg.key);store.set('la_model2',cfg.model);store.set('la_style',cfg.style);$('settings').classList.remove('open')};
+
+function thumb(){tctx.drawImage(v,0,0,32,24);const d=tctx.getImageData(0,0,32,24).data,g=new Uint8Array(768);
+  for(let i=0;i<768;i++)g[i]=(d[i*4]*.3+d[i*4+1]*.59+d[i*4+2]*.11)|0;return g}
+function diff(a,b){if(!a||!b)return 255;let s=0;for(let i=0;i<a.length;i++)s+=Math.abs(a[i]-b[i]);return s/a.length}
+
+function frameB64(){const w=v.videoWidth,h=v.videoHeight,s=Math.min(1,1400/Math.max(w,h));
+  c.width=Math.round(w*s);c.height=Math.round(h*s);c.getContext('2d').drawImage(v,0,0,c.width,c.height);
+  return c.toDataURL('image/jpeg',.8).split(',')[1]}
+
+const norm=s=>s.toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
+function parse(txt){const s=txt.trim();if(/^NONE/i.test(s))return null;
+  const qm=s.match(/Q:\s*([^\n]*)/),am=s.match(/A:\s*([\s\S]*)/);
+  return {q:qm?qm[1].trim():'',a:am?am[1].trim():''}}
+
+function item(h,cls){const d=document.createElement('div');d.className='item '+cls;
+  const q=document.createElement('p');q.className='q';q.textContent=h.q||'Reading...';
+  const a=document.createElement('p');a.className='a';a.textContent=h.a||'...';d.append(q,a);return d}
+
+function render(){const L=$('list');L.textContent='';
+  if(live)L.append(item(live,'live'));
+  history.forEach((h,i)=>{const d=item(h,(i||live)?'old':'');
+    if(i===0&&!live&&h.frame&&!busy){const b=document.createElement('button');b.className='recheck';b.textContent='Re-check with Opus';b.onclick=()=>recheck();d.append(b)}
+    L.append(d)});
+  if(!live&&!history.length){const p=document.createElement('p');p.id='empty';p.textContent='Watching for questions...';L.append(p)}
+  $('sheet').scrollTop=0}
+
+async function ask(b64,model,onText){
+  const style=cfg.style==='short'?'After A:, give only the final answer, as briefly as possible (for multiple choice: the letter and the option text).':'After A:, give the final answer first, then one or two sentences of explanation.';
+  const system='You look at a camera photo and answer the question visible in it.\nRead the question and every answer option carefully and completely before answering; check numbers, signs, units and words like NOT or EXCEPT. Work out the answer silently and make sure it is correct.\nReply in exactly this format and nothing else:\nQ: <the question, condensed to one line>\nA: <answer>\nIf several questions are visible, answer the one nearest the centre. If no question is clearly readable, reply with exactly: NONE\n'+style;
+  const r=await fetch('https://api.anthropic.com/v1/messages',{method:'POST',headers:{'content-type':'application/json','x-api-key':cfg.key,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},
+    body:JSON.stringify({model,max_tokens:500,stream:true,system,messages:[{role:'user',content:[{type:'image',source:{type:'base64',media_type:'image/jpeg',data:b64}},{type:'text',text:'Answer the question in this photo.'}]}]})});
+  if(!r.ok){let m=r.status+'';try{m=(await r.json()).error.message}catch(e){}throw new Error(m)}
+  const rd=r.body.getReader(),dec=new TextDecoder();let buf='',out='';
+  while(true){const {done,value}=await rd.read();if(done)break;buf+=dec.decode(value,{stream:true});
+    let i;while((i=buf.indexOf('\n'))>=0){const line=buf.slice(0,i).trim();buf=buf.slice(i+1);
+      if(!line.startsWith('data:'))continue;
+      try{const ev=JSON.parse(line.slice(5));
+        if(ev.type==='content_block_delta'&&ev.delta?.text){out+=ev.delta.text;onText&&onText(out)}
+        if(ev.type==='error')throw new Error(ev.error?.message||'Stream error')}catch(e){if(e.message&&!(e instanceof SyntaxError))throw e}}}
+  return out.trim()}
+
+async function run(b64,model){
+  busy=true;lastFrame=b64;status('Reading...','busy');live={q:'',a:''};render();
+  try{const out=await ask(b64,model,txt=>{const p=parse(txt);if(!p){return}live=p;render()});
+    live=null;const p=parse(out);
+    if(p&&p.a&&norm(p.q)!==lastQ){lastQ=norm(p.q);history.unshift({q:p.q||'Question',a:p.a,frame:b64});history=history.slice(0,20)}
+    status(running?'Watching':'Stopped',running?'on':'')}
+  catch(e){live=null;status('Error: '+e.message,'')}
+  finally{busy=false;render()}}
+
+async function recheck(){if(busy||!history[0]?.frame)return;
+  const f=history[0].frame;busy=true;status('Re-checking with Opus...','busy');live={q:history[0].q,a:''};render();
+  try{const out=await ask(f,'claude-opus-5-5',txt=>{const p=parse(txt);if(p){live=p;render()}});
+    const p=parse(out);if(p&&p.a){history[0]={q:p.q||history[0].q,a:p.a+'  (Opus)',frame:null};lastQ=norm(p.q)}
+    status(running?'Watching':'Stopped',running?'on':'')}
+  catch(e){status('Error: '+e.message,'')}
+  finally{live=null;busy=false;render()}}
+
+function tick(){
+  if(!running||busy||!v.videoWidth)return;
+  const th=thumb(),moved=diff(th,prevThumb);prevThumb=th;
+  stable=moved<STABLE_DIFF?stable+1:0;
+  if(force){force=false;sentThumb=th;lastQ='';run(frameB64(),cfg.model);return}
+  if(stable<STABLE_TICKS||diff(th,sentThumb)<CHANGE_DIFF)return;
+  sentThumb=th;run(frameB64(),cfg.model)}
+
+async function start(){
+  if(!cfg.key){openSettings();return}
+  try{stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1920},height:{ideal:1080}},audio:false})}
+  catch(e){status('Camera blocked: '+e.message,'');return}
+  v.srcObject=stream;await v.play().catch(()=>{});
+  try{wake=await navigator.wakeLock?.request('screen')}catch(e){}
+  running=true;prevThumb=sentThumb=null;stable=0;timer=setInterval(tick,TICK);
+  $('go').textContent='Stop';$('go').classList.add('stop');$('now').classList.add('show');status('Watching','on');render()}
+
+function stop(){running=false;clearInterval(timer);stream?.getTracks().forEach(x=>x.stop());stream=null;
+  try{wake?.release()}catch(e){}wake=null;$('go').textContent='Start';$('go').classList.remove('stop');$('now').classList.remove('show');if(!busy)status('Stopped','')}
+
+$('go').onclick=()=>running?stop():start();
+$('now').onclick=()=>{force=true};
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&running)stop()});
+if(!cfg.key)openSettings();
+}
+</script>
+</body>
+</html>
