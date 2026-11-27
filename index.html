@@ -12,9 +12,11 @@
 *{box-sizing:border-box;min-width:0}
 html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:16px/1.45 -apple-system,system-ui,sans-serif;overflow:hidden}
 video{position:fixed;inset:0;width:100%;height:100%;object-fit:cover}
-#top{position:fixed;top:0;left:0;right:0;padding:calc(env(safe-area-inset-top) + 10px) 14px 14px;display:flex;align-items:center;background:linear-gradient(#000a,#0000)}
-#bottom{position:fixed;left:0;right:0;bottom:0;display:flex;flex-direction:column;max-height:66vh;background:var(--card);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-radius:20px 20px 0 0}
-#bar{display:flex;gap:10px;padding:10px 14px calc(env(safe-area-inset-bottom) + 10px);border-top:1px solid #ffffff1a}
+#top{position:fixed;top:0;left:0;right:0;padding:calc(env(safe-area-inset-top) + 10px) 12px 0}
+#card{background:var(--card);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-radius:18px;padding:12px 16px 14px;max-height:45vh;overflow-y:auto}
+#status{margin-bottom:8px}
+#bottom{position:fixed;left:0;right:0;bottom:0;background:var(--card);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-radius:20px 20px 0 0}
+#bar{display:flex;gap:10px;padding:10px 14px calc(env(safe-area-inset-bottom) + 10px)}
 #bar button{min-height:52px;font-size:17px}
 #gear{flex:none;width:56px;padding:0;font-size:22px}
 #now,#go{flex:1}
@@ -26,9 +28,8 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid 
 #go{background:var(--accent);color:#04140d;font-weight:600}
 #go.stop{background:#ff4d4d;color:#fff}
 #now{display:none}#now.show{display:block}
-#sheet{flex:1;overflow-y:auto;padding:16px}
 .q{font-size:13px;color:var(--dim);margin:0 0 4px}
-.a{font-size:20px;line-height:1.4;margin:0;white-space:pre-wrap}
+.a{font-size:22px;line-height:1.4;margin:0;white-space:pre-wrap}
 .item{padding:12px 0;border-top:1px solid #ffffff1a}.item:first-child{border-top:0;padding-top:0}
 .item.old .a{font-size:15px;color:#c9ccd2}
 .item.live .a{color:var(--warn)}
@@ -45,11 +46,11 @@ small{color:var(--dim);font-size:13px}
 </head>
 <body>
 <video id="v" playsinline muted autoplay></video>
-<div id="top">
+<div id="top"><div id="card">
   <div id="status"><span id="dot"></span><span id="stxt">Stopped</span></div>
-</div>
+  <div id="list"><p id="empty">Tap Start and point the camera at a question. The answer shows up here on its own.</p></div>
+</div></div>
 <div id="bottom">
-  <div id="sheet"><div id="list"><p id="empty">Tap Start and point the camera at a question. Answers show up here on their own.</p></div></div>
   <div id="bar">
     <button id="gear" aria-label="Settings">⚙︎</button>
     <button id="now">Answer now</button>
@@ -118,11 +119,11 @@ function item(h,cls){const d=document.createElement('div');d.className='item '+c
 
 function render(){const L=$('list');L.textContent='';
   if(live)L.append(item(live,'live'));
-  history.forEach((h,i)=>{const d=item(h,(i||live)?'old':'');
-    if(i===0&&!live&&h.frame&&!busy){const b=document.createElement('button');b.className='recheck';b.textContent='Re-check with Opus';b.onclick=()=>recheck();d.append(b)}
-    L.append(d)});
-  if(!live&&!history.length){const p=document.createElement('p');p.id='empty';p.textContent='Watching for questions...';L.append(p)}
-  $('sheet').scrollTop=0}
+  else if(history.length){const h=history[0],d=item(h,'');
+    if(h.frame&&!busy){const b=document.createElement('button');b.className='recheck';b.textContent='Re-check with Opus';b.onclick=()=>recheck();d.append(b)}
+    L.append(d)}
+  else{const p=document.createElement('p');p.id='empty';p.textContent='Watching for questions...';L.append(p)}
+  $('card').scrollTop=0}
 
 async function ask(b64,model,onText){
   const style=cfg.style==='short'?'After A:, give only the final answer, as briefly as possible (for multiple choice: the letter and the option text).':'After A:, give the final answer first, then one or two sentences of explanation.';
@@ -143,7 +144,7 @@ async function run(b64,model){
   busy=true;lastFrame=b64;status('Reading...','busy');live={q:'',a:''};render();
   try{const out=await ask(b64,model,txt=>{const p=parse(txt);if(!p){return}live=p;render()});
     live=null;const p=parse(out);
-    if(p&&p.a&&norm(p.q)!==lastQ){lastQ=norm(p.q);history.unshift({q:p.q||'Question',a:p.a,frame:b64});history=history.slice(0,20)}
+    if(p&&p.a&&norm(p.q)!==lastQ){lastQ=norm(p.q);history.unshift({q:p.q||'Question',a:p.a,frame:b64});history=history.slice(0,1)}
     status(running?'Watching':'Stopped',running?'on':'')}
   catch(e){live=null;status('Error: '+e.message,'')}
   finally{busy=false;render()}}
